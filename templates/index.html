@@ -53,13 +53,32 @@ function render(tasks) {
     for (const t of tasks) {
         const li = document.createElement('li');
         li.className = 'task' + (t.completed ? ' completed' : '');
-        // BUG 9: XSS — пользовательские данные вставляются без экранирования
-        li.innerHTML = `
-            <div><strong>${t.title}</strong> — ${t.description}</div>
-            <div>
-                <button onclick="toggle(${t.id}, ${t.completed})">${t.completed ? 'Вернуть' : 'Готово'}</button>
-                <button onclick="del(${t.id})">Удалить</button>
-            </div>`;
+
+        // ИСПРАВЛЕНО (BUG 9): безопасная вставка текста через textContent без innerHTML
+        const textDiv = document.createElement('div');
+        const strong = document.createElement('strong');
+        strong.textContent = t.title;
+        textDiv.appendChild(strong);
+        if (t.description) {
+            textDiv.appendChild(document.createTextNode(` — ${t.description}`));
+        }
+
+        const btnDiv = document.createElement('div');
+        
+        const toggleBtn = document.createElement('button');
+        toggleBtn.textContent = t.completed ? 'Вернуть' : 'Готово';
+        toggleBtn.onclick = () => toggle(t.id, t.completed);
+
+        const delBtn = document.createElement('button');
+        delBtn.textContent = 'Удалить';
+        delBtn.style.marginLeft = '4px';
+        delBtn.onclick = () => del(t.id);
+
+        btnDiv.appendChild(toggleBtn);
+        btnDiv.appendChild(delBtn);
+
+        li.appendChild(textDiv);
+        li.appendChild(btnDiv);
         list.appendChild(li);
     }
 }
@@ -67,11 +86,16 @@ function render(tasks) {
 async function addTask() {
     const title = document.getElementById('newTitle').value;
     const description = document.getElementById('newDesc').value;
-    await fetch('/api/tasks', {
+    const res = await fetch('/api/tasks', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({title, description})
     });
+    if (!res.ok) {
+        const err = await res.json();
+        alert(err.error || 'Ошибка при добавлении');
+        return;
+    }
     document.getElementById('newTitle').value = '';
     document.getElementById('newDesc').value  = '';
     loadTasks(); loadStats();

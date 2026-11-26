@@ -53,15 +53,18 @@ def get_tasks():
     conn = get_db()
     c = conn.cursor()
     query = "SELECT * FROM tasks"
+    
+    # ИСПРАВЛЕНО (BUG 1a, 1b): правильная фильтрация по статусу
     if status == 'active':
-        query += " WHERE completed = 1"        # BUG 1a
+        query += " WHERE completed = 0"
     elif status == 'completed':
-        query += " WHERE completed = 0"        # BUG 1b
+        query += " WHERE completed = 1"
 
     offset = (page - 1) * per_page
-    query += f" ORDER BY created_at DESC LIMIT {per_page - 1} OFFSET {offset}"  # BUG 2
+    # ИСПРАВЛЕНО (BUG 2): убрано "- 1" из per_page и использованы параметры запроса
+    query += " ORDER BY created_at DESC LIMIT ? OFFSET ?"
 
-    rows = c.execute(query).fetchall()
+    rows = c.execute(query, (per_page, offset)).fetchall()
     conn.close()
     return jsonify([dict(r) for r in rows])
 
@@ -71,9 +74,9 @@ def search_tasks():
     q = request.args.get('q', '')
     conn = get_db()
     c = conn.cursor()
-    query = f"SELECT * FROM tasks WHERE title LIKE '%{q}%'"   # BUG 3: SQL-инъекция
+    # ИСПРАВЛЕНО (BUG 3): защита от SQL-инъекции через параметризованный запрос
     try:
-        rows = c.execute(query).fetchall()
+        rows = c.execute("SELECT * FROM tasks WHERE title LIKE ?", (f"%{q}%",)).fetchall()
         result = [dict(r) for r in rows]
     except Exception as e:
         result = {"error": str(e)}
@@ -84,8 +87,13 @@ def search_tasks():
 @app.route('/api/tasks', methods=['POST'])
 def create_task():
     data = request.get_json() or {}
-    title = data.get('title', '')            # BUG 4: нет валидации пустого title
-    description = data.get('description', '')
+    title = data.get('title', '').strip()
+    
+    # ИСПРАВЛЕНО (BUG 4): валидация пустого заголовка
+    if not title:
+        return jsonify({"error": "Название задачи не может быть пустым"}), 400
+
+    description = data.get('description', '').strip()
     priority = data.get('priority', 1)
     created_at = datetime.now(timezone.utc).isoformat()
 
@@ -99,7 +107,8 @@ def create_task():
     conn.commit()
     task_id = c.lastrowid
     conn.close()
-    return jsonify({"id": task_id, "message": "created"}), 200   # BUG 5: должно быть 201
+    # ИСПРАВЛЕНО (BUG 5): возвращается статус 201 Created
+    return jsonify({"id": task_id, "message": "created"}), 201
 
 
 @app.route('/api/tasks/<int:task_id>', methods=['PUT'])
@@ -107,8 +116,9 @@ def update_task(task_id):
     data = request.get_json() or {}
     conn = get_db()
     c = conn.cursor()
+    # ИСПРАВЛЕНО (BUG 6): добавлено условие WHERE id = ?
     if 'completed' in data:
-        c.execute("UPDATE tasks SET completed = ?", (data['completed'],))   # BUG 6: нет WHERE
+        c.execute("UPDATE tasks SET completed = ? WHERE id = ?", (data['completed'], task_id))
     if 'title' in data:
         c.execute("UPDATE tasks SET title = ? WHERE id = ?", (data['title'], task_id))
     conn.commit()
@@ -120,7 +130,8 @@ def update_task(task_id):
 def delete_task(task_id):
     conn = get_db()
     c = conn.cursor()
-    c.execute("UPDATE tasks SET completed = 1 WHERE id = ?", (task_id,))   # BUG 7: soft-delete
+    # ИСПРАВЛЕНО (BUG 7): реальное удаление записи вместо обновления статуса
+    c.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
     conn.commit()
     conn.close()
     return jsonify({"message": "deleted"})
@@ -133,7 +144,8 @@ def stats():
     total = c.execute("SELECT COUNT(*) FROM tasks").fetchone()[0]
     completed = c.execute("SELECT COUNT(*) FROM tasks WHERE completed = 1").fetchone()[0]
     conn.close()
-    rate = (completed / total) if total > 0 else 0    # BUG 8: доля, а не проценты
+    # ИСПРАВЛЕНО (BUG 8): расчёт процентов вместо доли
+    rate = round((completed / total) * 100) if total > 0 else 0
     return jsonify({
         "total": total,
         "completed": completed,
